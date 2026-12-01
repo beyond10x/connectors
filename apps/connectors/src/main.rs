@@ -44,7 +44,7 @@ fn main() {
         {
             eprintln!("connectors owner: {code}");
         }
-        std::process::exit(if result.is_ok() { 0 } else { 1 });
+        exit(if result.is_ok() { 0 } else { 1 });
     }
     // Every usage line names the binding's binary, `connectors` (help.txt). clap takes
     // the displayed name from argv[0], which on Windows is `connectors.exe`.
@@ -58,7 +58,7 @@ fn main() {
         return;
     }
     if mcp::selected(&args) {
-        std::process::exit(mcp::run(args));
+        exit(mcp::run(args));
     }
     let output = local::run(args);
     use std::io::Write;
@@ -66,5 +66,12 @@ fn main() {
         .lock()
         .write_all(output.stdout.as_bytes())
         .and_then(|_| std::io::stderr().lock().write_all(output.stderr.as_bytes()));
-    std::process::exit(if written.is_ok() { output.exit_code } else { 1 });
+    exit(if written.is_ok() { output.exit_code } else { 1 });
+}
+
+/// End the process's work: close the platform store session it shares, then
+/// exit with `code`.
+fn exit(code: i32) -> ! {
+    connectors_host::local::keyring::close_sessions();
+    std::process::exit(code)
 }

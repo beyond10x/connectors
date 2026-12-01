@@ -51,9 +51,10 @@ impl Persistence {
     pub(super) fn admit(service: &Service) -> Result<Self> {
         let name = collection_name(service.collection.as_str())?;
         let file = collection_file(service.collection.as_str())?;
-        let bus = zbus::blocking::fdo::DBusProxy::new(&service.connection).map_err(unavailable)?;
+        let bus =
+            zbus::blocking::fdo::DBusProxy::new(&service.bus.connection).map_err(unavailable)?;
         let pid = bus
-            .get_connection_unix_process_id(service.owner.clone().into())
+            .get_connection_unix_process_id(service.bus.owner.clone().into())
             .map_err(unavailable)?;
         let process = process_handle(pid)?;
         let proc = File::open(format!("/proc/{pid}")).map_err(unavailable)?;

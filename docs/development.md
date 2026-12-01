@@ -329,7 +329,10 @@ command does not run it.
 prerequisite is one it names: `provider` (`CONNECTORS_TEST_CATALOG_PROVIDER`) or
 `cli` (`CONNECTORS_TEST_CLI`), both supplied by workspace compilation, or `custody`
 (the qualified Secret Service and `dbus-daemon`, which the job installs). A test with
-no prerequisite also qualifies. With `--required` an empty selection still refuses.
+no prerequisite also qualifies. On a host whose installed GNOME Keyring is another
+release than the qualified one, the private fixture starts the binary that
+`CONNECTORS_TEST_GNOME_KEYRING_DAEMON` names, extracted from the archive the job
+downloads and checked against the same digests. With `--required` an empty selection still refuses.
 The `repository gate` job of [`rust-gate.yml`](../.github/workflows/rust-gate.yml)
 runs, after the gate, on every pull request and push to `main`:
 

@@ -36,8 +36,7 @@ pub struct Orphans {
 
 fn open(socket: Option<&Path>) -> Result<(Service, gnome::Persistence)> {
     guard_session_bus(socket);
-    let service =
-        Service::connect(local_stream_at(socket).map_err(unavailable)?).map_err(unavailable)?;
+    let service = Service::open(socket).map_err(unavailable)?;
     if service.state().map_err(unavailable)? != State::Available {
         return Err(Failure::Unavailable);
     }

@@ -243,7 +243,11 @@ fn classify(suite: &Suite, name: &str) -> Entry {
             | "tests::session_keyring_review::a_default_collection_with_an_escaped_name_holds_the_write"
             | "tests::session_keyring_review::a_legacy_login_item_reads_only_while_its_own_collection_is_encrypted"
             | "tests::session_keyring_review::a_second_keyring_of_one_label_is_its_own_suffixed_file"
-            | "tests::session_keyring_review::moved_alias_writes_behind_it_reads_login_and_removal_stays_inside_the_authority",
+            | "tests::session_keyring_review::moved_alias_writes_behind_it_reads_login_and_removal_stays_inside_the_authority"
+            | "tests::session_reuse::a_process_opens_one_session_for_its_reads_and_closes_it"
+            | "tests::session_reuse::a_search_opens_no_session"
+            | "tests::session_reuse::a_handle_of_its_own_closes_its_session_when_dropped"
+            | "tests::session_reuse::a_restarted_service_is_reached_over_a_new_connection",
         ) => Some((Disposable, vec![CUSTODY])),
         (
             "connectors-catalog-provider",

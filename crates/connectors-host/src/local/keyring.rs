@@ -16,6 +16,12 @@ pub fn inspect_at(socket: Option<&Path>) -> State {
     connectors_custody::inspect(socket)
 }
 
+/// Close the platform store sessions this process holds; called when the
+/// process's work ends.
+pub fn close_sessions() {
+    connectors_custody::close_sessions();
+}
+
 /// Passive state of the mounted directory a configuration selects: available
 /// only when it passes its checks on a read-only mount. Reads no item.
 pub fn inspect_mounted(directory: &Path) -> State {

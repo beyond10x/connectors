@@ -24,6 +24,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -48,16 +49,21 @@ pub fn inspect() -> State {
     inspect_at(None)
 }
 pub fn inspect_at(socket: Option<&Path>) -> State {
-    local_stream_at(socket)
-        .and_then(Service::connect)
+    Service::open(socket)
         .and_then(|service| service.state())
         .unwrap_or(State::Unavailable)
+}
+
+/// The owner's runtime bus, the socket every binding opens unless a test or a
+/// configuration names another.
+fn default_socket() -> PathBuf {
+    PathBuf::from(format!("/run/user/{}/bus", fs::uid()))
 }
 
 fn local_stream_at(socket: Option<&Path>) -> zbus::Result<UnixStream> {
     // The initial Linux profile binds the owner's runtime bus. Do not accept a
     // caller-controlled TCP DBUS_SESSION_BUS_ADDRESS as local owner authority.
-    let default = PathBuf::from(format!("/run/user/{}/bus", fs::uid()));
+    let default = default_socket();
     let path = socket.unwrap_or(&default);
     fs::validate_path(path)
         .map_err(|_| zbus::Error::Failure("local transport unavailable".into()))?;
@@ -100,14 +106,26 @@ fn check_peer(stream: &UnixStream) -> zbus::Result<()> {
     Ok(())
 }
 
-struct Service {
+/// One checked connection to the Secret Service owner and the one secret
+/// session it opens, lazily, at the first transfer of a secret (GetSecret,
+/// CreateItem). A search, an alias read or a state query opens none. The
+/// session is closed when the last handle drops the bus, when a transfer on it
+/// fails, and when [`close_sessions`] ends the process's work.
+struct Bus {
     connection: zbus::blocking::Connection,
     owner: zbus::names::OwnedUniqueName,
-    collection: OwnedObjectPath,
-    legacy: Option<OwnedObjectPath>,
+    session: Mutex<Option<OwnedObjectPath>>,
 }
 
-impl Service {
+/// The buses this process shares, one per socket path. Every handle that names
+/// the same socket reuses its connection and its one session.
+static BUSES: Mutex<Vec<(PathBuf, Arc<Bus>)>> = Mutex::new(Vec::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Bus {
     fn connect(stream: UnixStream) -> zbus::Result<Self> {
         check_peer(&stream)?;
         let connection = zbus::blocking::connection::Builder::async_io_unix_stream(stream)
@@ -122,13 +140,141 @@ impl Service {
         if bus.get_connection_unix_user(owner.clone().into())? != fs::uid() {
             return Err(zbus::Error::Failure("service unavailable".into()));
         }
+        drop(bus);
         // Pin the unique bus owner so a replaced service cannot inherit this check.
-        let service = zbus::blocking::Proxy::new(
-            &connection,
-            owner.as_str(),
-            "/org/freedesktop/secrets",
-            "org.freedesktop.Secret.Service",
-        )?;
+        Ok(Self {
+            connection,
+            owner,
+            session: Mutex::new(None),
+        })
+    }
+
+    /// The shared bus for `socket`: the cached one while its pinned owner still
+    /// owns the service name, else a new checked connection that replaces it.
+    fn shared(socket: Option<&Path>) -> zbus::Result<Arc<Self>> {
+        let path = socket.map_or_else(default_socket, Path::to_path_buf);
+        let mut buses = lock(&BUSES);
+        if let Some(index) = buses.iter().position(|(cached, _)| *cached == path) {
+            if buses[index].1.current() {
+                return Ok(Arc::clone(&buses[index].1));
+            }
+            // A replaced or stopped service: its session is closed when the last
+            // handle that still holds the bus drops it.
+            drop(buses.swap_remove(index));
+        }
+        let bus = Arc::new(Self::connect(local_stream_at(Some(&path))?)?);
+        buses.push((path, Arc::clone(&bus)));
+        Ok(bus)
+    }
+
+    /// Whether the pinned owner still owns the service name. A bus daemon
+    /// call; the Secret Service itself is not called.
+    fn current(&self) -> bool {
+        zbus::blocking::fdo::DBusProxy::new(&self.connection)
+            .and_then(|bus| {
+                Ok(bus.get_name_owner(zbus::names::BusName::try_from("org.freedesktop.secrets")?)?)
+            })
+            .is_ok_and(|owner| owner == self.owner)
+    }
+
+    fn proxy<'a>(
+        &'a self,
+        path: &'a str,
+        interface: &'a str,
+    ) -> zbus::Result<zbus::blocking::Proxy<'a>> {
+        zbus::blocking::Proxy::new(&self.connection, self.owner.as_str(), path, interface)
+    }
+
+    /// The bus's one secret session, opened at the first call that transfers
+    /// a secret and reused by every later one.
+    fn session(&self) -> Result<OwnedObjectPath> {
+        let mut session = lock(&self.session);
+        if let Some(path) = session.as_ref() {
+            return Ok(path.clone());
+        }
+        let proxy = self
+            .proxy(SERVICE, SERVICE_INTERFACE)
+            .map_err(unavailable)?;
+        // The bus and service are authenticated to this local UID. This plain
+        // session is never transported over TCP. D-Bus/OS buffers are outside
+        // the transient application-buffer zeroization guarantee.
+        let (output, path): (OwnedValue, OwnedObjectPath) = proxy
+            .call("OpenSession", &("plain", Value::from("")))
+            .map_err(unavailable)?;
+        if path.as_str() == "/" {
+            return Err(Failure::Unavailable);
+        }
+        if <&str>::try_from(&output).ok() != Some("") {
+            self.close_path(&path);
+            return Err(Failure::Unavailable);
+        }
+        *session = Some(path.clone());
+        Ok(path)
+    }
+
+    /// Close `path` after a failed transfer on it, so the next transfer opens a
+    /// new session instead of reusing one the service may have dropped.
+    fn forget(&self, path: &OwnedObjectPath) {
+        let mut session = lock(&self.session);
+        if session.as_ref() == Some(path) {
+            *session = None;
+            drop(session);
+            self.close_path(path);
+        }
+    }
+
+    /// Close the session, if one is open.
+    fn close(&self) {
+        let taken = lock(&self.session).take();
+        if let Some(path) = taken {
+            self.close_path(&path);
+        }
+    }
+
+    fn close_path(&self, path: &OwnedObjectPath) {
+        if let Ok(proxy) = self.proxy(path.as_str(), SESSION_INTERFACE) {
+            let _: zbus::Result<()> = proxy.call("Close", &());
+        }
+    }
+}
+
+impl Drop for Bus {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Close the secret session of every bus this process shares and forget the
+/// buses: the end of the process's work. A handle still held keeps working; it
+/// opens a new session at its next transfer.
+pub fn close_sessions() {
+    let buses = std::mem::take(&mut *lock(&BUSES));
+    for (_, bus) in buses {
+        bus.close();
+    }
+}
+
+struct Service {
+    bus: Arc<Bus>,
+    collection: OwnedObjectPath,
+    legacy: Option<OwnedObjectPath>,
+}
+
+impl Service {
+    /// A service over its own connection, shared with no other handle. Test
+    /// fixtures only.
+    #[cfg(any(test, feature = "test-support"))]
+    fn connect(stream: UnixStream) -> zbus::Result<Self> {
+        Self::resolve(Arc::new(Bus::connect(stream)?))
+    }
+
+    /// A service over the process's shared bus for `socket`.
+    fn open(socket: Option<&Path>) -> zbus::Result<Self> {
+        Self::resolve(Bus::shared(socket)?)
+    }
+
+    fn resolve(bus: Arc<Bus>) -> zbus::Result<Self> {
+        let service = bus.proxy(SERVICE, SERVICE_INTERFACE)?;
         // The collection behind the `default` alias is the user's chosen persistent
         // collection. The alias is only read, never set or changed. Items already
         // stored under `login` stay readable when the alias resolves elsewhere.
@@ -141,8 +287,7 @@ impl Service {
         let legacy = (login != collection && collections.contains(&login)).then_some(login);
         drop(service);
         Ok(Self {
-            connection,
-            owner,
+            bus,
             collection,
             legacy,
         })
@@ -158,7 +303,7 @@ impl Service {
         path: &'a str,
         interface: &'a str,
     ) -> zbus::Result<zbus::blocking::Proxy<'a>> {
-        zbus::blocking::Proxy::new(&self.connection, self.owner.as_str(), path, interface)
+        self.bus.proxy(path, interface)
     }
 
     fn state(&self) -> zbus::Result<State> {
@@ -177,10 +322,11 @@ impl Service {
 
 /// Persistent custody for one admitted scope, pinned to one bus owner and its
 /// qualified backing store. No activation, unlock, prompt, or fallback occurs.
+/// Handles of one process that name the same socket share one connection and
+/// one secret session.
 pub struct SecretService {
     service: Service,
     scope: Scope,
-    session: OwnedObjectPath,
     persistence: gnome::Persistence,
 }
 
@@ -196,42 +342,30 @@ impl SecretService {
     pub fn open(scope: Scope) -> Result<Self> {
         Self::open_at(scope, None)
     }
+    /// Open over the process's shared bus for `socket`; no secret session is
+    /// opened until a read or write transfers a secret.
     pub fn open_at(scope: Scope, socket: Option<&Path>) -> Result<Self> {
         guard_session_bus(socket);
-        Self::connect(local_stream_at(socket).map_err(unavailable)?, scope)
+        Self::admit_service(Service::open(socket).map_err(unavailable)?, scope)
     }
 
-    /// Open over an already connected bus stream. The peer, the service owner
-    /// and the qualification are checked exactly as [`Self::open_at`] does;
-    /// only the socket path admission is skipped. Test fixtures only.
+    /// Open over an already connected bus stream, shared with no other handle.
+    /// The peer, the service owner and the qualification are checked exactly
+    /// as [`Self::open_at`] does; only the socket path admission is skipped.
+    /// Test fixtures only.
     #[cfg(any(test, feature = "test-support"))]
     pub fn connect_stream(stream: UnixStream, scope: Scope) -> Result<Self> {
-        Self::connect(stream, scope)
+        Self::admit_service(Service::connect(stream).map_err(unavailable)?, scope)
     }
 
-    fn connect(stream: UnixStream, scope: Scope) -> Result<Self> {
-        let service = Service::connect(stream).map_err(unavailable)?;
+    fn admit_service(service: Service, scope: Scope) -> Result<Self> {
         if service.state().map_err(unavailable)? != State::Available {
             return Err(Failure::Unavailable);
         }
         let persistence = gnome::Persistence::admit(&service)?;
-        let proxy = service
-            .proxy(SERVICE, SERVICE_INTERFACE)
-            .map_err(unavailable)?;
-        // The bus and service are authenticated to this local UID. This plain
-        // session is never transported over TCP. D-Bus/OS buffers are outside
-        // the transient application-buffer zeroization guarantee.
-        let (output, session): (OwnedValue, OwnedObjectPath) = proxy
-            .call("OpenSession", &("plain", Value::from("")))
-            .map_err(unavailable)?;
-        if <&str>::try_from(&output).ok() != Some("") || session.as_str() == "/" {
-            return Err(Failure::Unavailable);
-        }
-        drop(proxy);
         Ok(Self {
             service,
             scope,
-            session,
             persistence,
         })
     }
@@ -369,11 +503,17 @@ impl ReadBackend for SecretService {
             .service
             .proxy(item.as_str(), ITEM_INTERFACE)
             .map_err(unavailable)?;
-        let ((session, parameters, bytes, content_type),): (WireSecret,) = proxy
-            .call("GetSecret", &(&self.session,))
-            .map_err(unavailable)?;
+        let opened = self.service.bus.session()?;
+        let ((session, parameters, bytes, content_type),): (WireSecret,) =
+            match proxy.call("GetSecret", &(&opened,)) {
+                Ok(reply) => reply,
+                Err(_) => {
+                    self.service.bus.forget(&opened);
+                    return Err(Failure::Unavailable);
+                }
+            };
         let secret = Material::new(bytes);
-        if session != self.session
+        if session != opened
             || !parameters.is_empty()
             // This qualified GNOME implementation always returns text/plain,
             // including for binary values. The custody contract treats bytes as
@@ -422,8 +562,9 @@ impl Backend for SecretService {
             }),
         );
         properties.insert("org.freedesktop.Secret.Item.Attributes", Value::from(attrs));
+        let session = self.service.bus.session()?;
         let secret = (
-            &self.session,
+            &session,
             Vec::<u8>::new(),
             material.as_bytes(),
             CONTENT_TYPE,
@@ -432,9 +573,14 @@ impl Backend for SecretService {
             .service
             .proxy(self.service.collection.as_str(), COLLECTION_INTERFACE)
             .map_err(unavailable)?;
-        let (item, prompt): (OwnedObjectPath, OwnedObjectPath) = proxy
-            .call("CreateItem", &(properties, secret, false))
-            .map_err(unknown)?;
+        let (item, prompt): (OwnedObjectPath, OwnedObjectPath) =
+            match proxy.call("CreateItem", &(properties, secret, false)) {
+                Ok(reply) => reply,
+                Err(_) => {
+                    self.service.bus.forget(&session);
+                    return Err(Failure::OutcomeUnknown);
+                }
+            };
         if prompt.as_str() != "/" || !is_item_of(&item, &self.service.collection) {
             return Err(Failure::OutcomeUnknown);
         }
@@ -527,8 +673,7 @@ pub fn available() -> bool {
 }
 pub fn available_at(socket: Option<&Path>) -> bool {
     (|| -> Result<()> {
-        let service =
-            Service::connect(local_stream_at(socket).map_err(unavailable)?).map_err(unavailable)?;
+        let service = Service::open(socket).map_err(unavailable)?;
         if service.state().map_err(unavailable)? != State::Available {
             return Err(Failure::Unavailable);
         }
@@ -543,14 +688,6 @@ pub fn available_at(socket: Option<&Path>) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub fn state_of(stream: UnixStream) -> Option<State> {
     Service::connect(stream).ok().and_then(|s| s.state().ok())
-}
-
-impl Drop for SecretService {
-    fn drop(&mut self) {
-        if let Ok(proxy) = self.service.proxy(self.session.as_str(), SESSION_INTERFACE) {
-            let _: zbus::Result<()> = proxy.call("Close", &());
-        }
-    }
 }
 
 fn is_item_of(path: &OwnedObjectPath, collection: &OwnedObjectPath) -> bool {
