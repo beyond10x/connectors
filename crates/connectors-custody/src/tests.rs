@@ -1623,3 +1623,128 @@ mod session_keyring_review {
         assert_eq!(items[0].collection, elsewhere);
     }
 }
+
+// One process opens at most one Secret Service session, only for a transfer of
+// a secret, and closes it when its work ends: counted on the private fixture's
+// bus by a monitor that reads method headers only.
+#[cfg(target_os = "linux")]
+mod session_reuse {
+    use super::*;
+    use crate::secret_service::{
+        SecretService, available_at, close_sessions, fixture::Fixture, inspect_at, items_at,
+    };
+
+    /// `close_sessions` closes every bus of the process: one of these tests at
+    /// a time where a runner shares one process between tests.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn count(calls: &[String], member: &str) -> usize {
+        calls.iter().filter(|call| *call == member).count()
+    }
+
+    /// One stored version per scope, written over a handle of its own.
+    fn stored(fixture: &Fixture, scopes: usize) -> Vec<Version> {
+        (0..scopes)
+            .map(|_| {
+                let scope = Scope::new(Uuid::new_v4(), Uuid::new_v4()).unwrap();
+                let version = Version::new(scope, Uuid::new_v4()).unwrap();
+                fixture
+                    .backend(scope)
+                    .unwrap()
+                    .write_new(version, &Material::new(vec![7u8; 16]), until(), || Ok(()))
+                    .unwrap();
+                version
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    fn a_process_opens_one_session_for_its_reads_and_closes_it() {
+        let _serial = serial();
+        let fixture = Fixture::new();
+        let versions = stored(&fixture, 2);
+        let monitor = fixture.monitor();
+        for _ in 0..3 {
+            for version in &versions {
+                let backend = SecretService::open_at(version.scope(), Some(&fixture.socket))
+                    .expect("custody opens");
+                assert!(backend.read(*version).unwrap().ct_eq(&[7u8; 16]));
+            }
+        }
+        close_sessions();
+        let calls = monitor.calls();
+        assert_eq!(count(&calls, "GetSecret"), 6, "{calls:?}");
+        assert_eq!(count(&calls, "OpenSession"), 1, "{calls:?}");
+        assert_eq!(count(&calls, "Close"), 1, "{calls:?}");
+    }
+
+    #[test]
+    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    fn a_search_opens_no_session() {
+        let _serial = serial();
+        let fixture = Fixture::new();
+        let version = stored(&fixture, 1)[0];
+        let monitor = fixture.monitor();
+        let backend =
+            SecretService::open_at(version.scope(), Some(&fixture.socket)).expect("custody opens");
+        assert!(backend.contains(version).unwrap());
+        let missing = Version::new(version.scope(), Uuid::new_v4()).unwrap();
+        assert_eq!(backend.read(missing).unwrap_err(), Failure::Missing);
+        assert_eq!(items_at(Some(&fixture.socket)).unwrap().len(), 1);
+        assert_eq!(inspect_at(Some(&fixture.socket)), State::Available);
+        assert!(available_at(Some(&fixture.socket)));
+        drop(backend);
+        close_sessions();
+        let calls = monitor.calls();
+        assert!(count(&calls, "SearchItems") >= 3, "{calls:?}");
+        assert_eq!(count(&calls, "OpenSession"), 0, "{calls:?}");
+        assert_eq!(count(&calls, "Close"), 0, "{calls:?}");
+    }
+
+    #[test]
+    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    fn a_handle_of_its_own_closes_its_session_when_dropped() {
+        let _serial = serial();
+        let fixture = Fixture::new();
+        let version = stored(&fixture, 1)[0];
+        let monitor = fixture.monitor();
+        let backend = fixture.backend(version.scope()).unwrap();
+        assert!(backend.read(version).unwrap().ct_eq(&[7u8; 16]));
+        assert!(backend.read(version).unwrap().ct_eq(&[7u8; 16]));
+        drop(backend);
+        let calls = monitor.calls();
+        assert_eq!(count(&calls, "OpenSession"), 1, "{calls:?}");
+        assert_eq!(count(&calls, "Close"), 1, "{calls:?}");
+    }
+
+    #[test]
+    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    fn a_restarted_service_is_reached_over_a_new_connection() {
+        let _serial = serial();
+        let mut fixture = Fixture::new();
+        let version = stored(&fixture, 1)[0];
+        let held = SecretService::open_at(version.scope(), Some(&fixture.socket)).unwrap();
+        assert!(held.read(version).unwrap().ct_eq(&[7u8; 16]));
+        fixture.stop();
+        assert!(SecretService::open_at(version.scope(), Some(&fixture.socket)).is_err());
+        fixture.start(true);
+        // The held handle stays pinned to the owner it checked.
+        assert_eq!(held.read(version).unwrap_err(), Failure::Unavailable);
+        let reopened = SecretService::open_at(version.scope(), Some(&fixture.socket))
+            .expect("custody opens over the restarted service");
+        assert!(reopened.read(version).unwrap().ct_eq(&[7u8; 16]));
+        // The session on the restarted service is the one the process closes.
+        let monitor = fixture.monitor();
+        drop((held, reopened));
+        close_sessions();
+        let calls = monitor.calls();
+        assert_eq!(count(&calls, "OpenSession"), 0, "{calls:?}");
+        assert!(count(&calls, "Close") >= 1, "{calls:?}");
+    }
+}

@@ -9,6 +9,7 @@ use std::{
     os::unix::{fs::DirBuilderExt, fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -27,6 +28,68 @@ pub struct Fixture {
     pub socket: PathBuf,
     pub data: PathBuf,
     incarnation: u32,
+}
+
+/// The qualified daemon: `/usr/bin/gnome-keyring-daemon`, or the binary
+/// `CONNECTORS_TEST_GNOME_KEYRING_DAEMON` names on a host whose installed
+/// daemon is another release (docs/development.md § Ignored tests).
+fn daemon() -> PathBuf {
+    std::env::var_os("CONNECTORS_TEST_GNOME_KEYRING_DAEMON").map_or_else(
+        || PathBuf::from("/usr/bin/gnome-keyring-daemon"),
+        PathBuf::from,
+    )
+}
+
+/// The members of the Secret Service method calls on a fixture's bus, in the
+/// order the bus routed them. Only the header is read, never a body.
+pub struct Monitor {
+    calls: Arc<Mutex<Vec<String>>>,
+    socket: PathBuf,
+    _connection: zbus::blocking::Connection,
+}
+
+impl Monitor {
+    /// Every call routed before this one returns: a `Ping` to the service is
+    /// sent after the calls to count and waited for on the monitor.
+    pub fn calls(&self) -> Vec<String> {
+        let ping = |connection: &zbus::blocking::Connection| {
+            connection.call_method(
+                Some("org.freedesktop.secrets"),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.DBus.Peer"),
+                "Ping",
+                &(),
+            )
+        };
+        let connection = zbus::blocking::connection::Builder::async_io_unix_stream(
+            UnixStream::connect(&self.socket).unwrap(),
+        )
+        .build()
+        .unwrap();
+        let before = self.count("Ping");
+        let _ = ping(&connection);
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.count("Ping") == before {
+            assert!(Instant::now() < until, "the monitor saw no barrier");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|member| *member != "Ping")
+            .cloned()
+            .collect()
+    }
+
+    fn count(&self, member: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| *m == member)
+            .count()
+    }
 }
 
 fn private_directory(path: &Path) {
@@ -93,7 +156,7 @@ impl Fixture {
             .path()
             .join(format!("runtime-{}", self.incarnation));
         private_directory(&runtime);
-        let mut command = Command::new("/usr/bin/gnome-keyring-daemon");
+        let mut command = Command::new(daemon());
         command
             .args([
                 "--foreground",
@@ -182,6 +245,54 @@ impl Fixture {
             .unwrap();
         let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().unwrap();
         path.as_str().to_owned()
+    }
+
+    /// A monitor of this bus that records the member of every Secret Service
+    /// method call from now on.
+    pub fn monitor(&self) -> Monitor {
+        let connection = zbus::blocking::connection::Builder::async_io_unix_stream(
+            UnixStream::connect(&self.socket).unwrap(),
+        )
+        .build()
+        .unwrap();
+        // Subscribe before becoming a monitor: a message that arrives before the
+        // iterator exists is not queued for it.
+        let messages = zbus::blocking::MessageIterator::from(&connection);
+        let rules = [
+            "type='method_call',interface='org.freedesktop.Secret.Service'",
+            "type='method_call',interface='org.freedesktop.Secret.Session'",
+            "type='method_call',interface='org.freedesktop.Secret.Collection'",
+            "type='method_call',interface='org.freedesktop.Secret.Item'",
+            "type='method_call',interface='org.freedesktop.DBus.Peer',member='Ping'",
+        ];
+        connection
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus.Monitoring"),
+                "BecomeMonitor",
+                &(&rules[..], 0u32),
+            )
+            .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&calls);
+        std::thread::spawn(move || {
+            for message in messages {
+                let Ok(message) = message else { break };
+                let header = message.header();
+                if header.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                if let Some(member) = header.member() {
+                    record.lock().unwrap().push(member.to_string());
+                }
+            }
+        });
+        Monitor {
+            calls,
+            socket: self.socket.clone(),
+            _connection: connection,
+        }
     }
 
     /// The binding for one scope over this fixture's bus.

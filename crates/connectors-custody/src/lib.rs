@@ -392,6 +392,14 @@ pub fn available(secret_service_socket: Option<&std::path::Path>) -> bool {
     }
 }
 
+/// Close every platform store session this process holds: the end of its work.
+/// The Secret Service binding shares one session per process and closes it
+/// here; the other bindings hold none.
+pub fn close_sessions() {
+    #[cfg(target_os = "linux")]
+    secret_service::close_sessions();
+}
+
 /// Wait for a store-level lock until `until`, polling `try_lock`.
 fn poll_until<T>(until: Instant, mut try_lock: impl FnMut() -> Option<Result<T>>) -> Result<T> {
     loop {

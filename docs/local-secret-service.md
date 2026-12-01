@@ -127,6 +127,18 @@ shows. That label is accepted only under this qualified implementation; it never
 selects a decoder, changes bytes, or grants authority. Each D-Bus method has a
 two-second timeout, and backend errors expose only closed safe categories.
 
+One process holds at most one transfer session per bus. Every handle that opens
+the same socket shares one checked connection, and the session is opened at the
+first `GetSecret` or `CreateItem`, never for a search, an alias read, a state
+query or the inventory. It is closed with `Session.Close` when the process ends
+its work (`connectors` closes it before it exits, the long-lived owner included),
+after a transfer on it fails, and when the last handle of a connection not shared
+with others drops it. A connection whose pinned owner no longer owns
+`org.freedesktop.secrets` is replaced by a newly checked one at the next open; a
+handle opened before keeps its pin and fails. GNOME Keyring 50.0 keeps the memory of
+every session it opened (fixed in 51.0), so the number opened is held low on
+purpose: `tests::session_reuse` counts the calls on the fixture's bus.
+
 The registry checks the candidate's current acquisition/publication fence while
 the backend holds its physical writer lock. The deletion path checks the durable
 retirement fence, full 24-hour retention, terminal acquisition and absence of a
