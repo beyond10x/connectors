@@ -254,4 +254,6 @@ jobs:
         env:
           TMPDIR: /custody
           CONNECTORS_TEST_GNOME_KEYRING_DAEMON: /opt/gnome-keyring-51/gnome-keyring-daemon
-        run: cargo test --locked -p connectors-custody --lib -- --include-ignored
+        # The Secret Service tests only: the mounted binding's refusal checks
+        # assume an unprivileged user and this container runs as root.
+        run: cargo test --locked -p connectors-custody --lib -- --include-ignored secret_service session_
