@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.81.0 — 2026-12-01
+
+### Added
+
+- Secret Service custody admits the GNOME Keyring 51.1 daemon build beside 50.0: the Arch
+  Linux `gnome-keyring 1:51.1-1` executable, SHA-256
+  `29cb44793218cbda04694fc11d6cdd8bac6cc69f2347be03e5c356c5455f9c00` (pull request 323). A host
+  that moved to 51.1 was refused before any session, and every credential read answered
+  `custody_unavailable` at stage `custody` with `next_action` `unlock_keyring`. Any other daemon
+  binary is still refused. The receipts of both builds (daemon digest, upstream tag commit,
+  package file and its digest, signature check) are in
+  [Secret Service custody](docs/local-secret-service.md#selected-implementation).
+
+### Fixed
+
+- A process opens at most one Secret Service transfer session and closes it (pull request 322).
+  Before, every opening of the binding opened a new bus connection and a new session, also for
+  work that transfers no secret, and the owner opened one per credential read; GNOME Keyring
+  50.0 keeps the memory of every session it opened, so a busy owner grew the daemon without
+  bound. Now every handle of a process that names the same socket shares one checked
+  connection and one session, opened at the first `GetSecret` or `CreateItem` only; a search,
+  an alias read, a state query, the availability check and the inventory open none. The
+  session is closed with `Session.Close` when `connectors` exits, the owner included, after a
+  transfer on it fails, and when the last handle of an unshared connection drops it. Measured
+  on the private fixture's bus: six reads in one process took six sessions before and one now;
+  a search-only sequence took one before and none now. No command, answer or record changes.
+
+### Development
+
+Nothing in this section changes an installed binary.
+
+- The private Secret Service fixture starts the daemon `CONNECTORS_TEST_GNOME_KEYRING_DAEMON`
+  names, and the ignored-test runner admits either qualified build there.
+- The CI job `custody on GNOME Keyring 51.1` runs the Secret Service tests against the 51.1
+  build; `ignored CLI journeys` keeps 50.0.
+
 ## 0.80.0 — 2026-11-27
 
 ### Added
