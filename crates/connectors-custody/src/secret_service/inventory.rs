@@ -175,7 +175,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_failed_barrier_still_names_the_deleted_items() {
         let fixture = Fixture::new();
         let authority = Uuid::new_v4();

@@ -488,7 +488,7 @@ fn custody_identities_are_non_nil_and_item_names_carry_only_ids() {
 /// qualified GNOME Keyring, never the desktop's.
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+#[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
 fn secret_service_answers_the_custody_contract() {
     let fixture = crate::secret_service::fixture::Fixture::new();
     assert_eq!(
@@ -1104,7 +1104,7 @@ mod session_keyring {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn custody_writes_reach_the_default_alias_collection() {
         let fixture = crate::secret_service::fixture::Fixture::new();
         let scope = Scope::new(Uuid::new_v4(), Uuid::new_v4()).unwrap();
@@ -1117,7 +1117,7 @@ mod session_keyring {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn removing_an_authority_leaves_no_item_carrying_it() {
         let fixture = crate::secret_service::fixture::Fixture::new();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
@@ -1138,7 +1138,7 @@ mod session_keyring {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn orphans_are_listed_and_removed_only_on_the_flag() {
         let fixture = crate::secret_service::fixture::Fixture::new();
         let (held, lost) = (Uuid::new_v4(), Uuid::new_v4());
@@ -1404,7 +1404,7 @@ mod session_keyring_review {
     /// prefixes, not a Connectors item without the attribute, and not another
     /// application's item carrying the same `connectors.authority`.
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn moved_alias_writes_behind_it_reads_login_and_removal_stays_inside_the_authority() {
         let fixture = Fixture::new();
         let raw = Raw::new(&fixture);
@@ -1503,7 +1503,7 @@ mod session_keyring_review {
     /// (`Standard-Schlüsselbund.keyring`). Custody writes behind the alias and
     /// reads the item back.
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_default_collection_with_an_escaped_name_holds_the_write() {
         let fixture = Fixture::new();
         let raw = Raw::new(&fixture);
@@ -1532,7 +1532,7 @@ mod session_keyring_review {
     /// `login` is read only while `login`'s own file is encrypted. The default
     /// collection's file stays encrypted throughout.
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_legacy_login_item_reads_only_while_its_own_collection_is_encrypted() {
         let fixture = Fixture::new();
         let raw = Raw::new(&fixture);
@@ -1570,7 +1570,7 @@ mod session_keyring_review {
     /// names it `twin_1` (path `twin_5f1`), one path per collection. Custody
     /// writes behind the alias on it and reads the item back.
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_second_keyring_of_one_label_is_its_own_suffixed_file() {
         let fixture = Fixture::new();
         let raw = Raw::new(&fixture);
@@ -1598,7 +1598,7 @@ mod session_keyring_review {
     /// Acceptance 3, literally: a private daemon that serves only the alias's
     /// collection (no `login` collection at all) receives the write.
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_daemon_without_login_receives_the_write_behind_the_alias() {
         let fixture = Fixture::new();
         let raw = Raw::new(&fixture);
@@ -1664,7 +1664,7 @@ mod session_reuse {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_process_opens_one_session_for_its_reads_and_closes_it() {
         let _serial = serial();
         let fixture = Fixture::new();
@@ -1685,7 +1685,7 @@ mod session_reuse {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_search_opens_no_session() {
         let _serial = serial();
         let fixture = Fixture::new();
@@ -1708,7 +1708,7 @@ mod session_reuse {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_handle_of_its_own_closes_its_session_when_dropped() {
         let _serial = serial();
         let fixture = Fixture::new();
@@ -1724,7 +1724,7 @@ mod session_reuse {
     }
 
     #[test]
-    #[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+    #[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
     fn a_restarted_service_is_reached_over_a_new_connection() {
         let _serial = serial();
         let mut fixture = Fixture::new();
