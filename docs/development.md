@@ -346,8 +346,9 @@ tests of `apps/connectors/tests/definition_connect_question.rs` and
 `apps/connectors/tests/adversary_d218_u1.rs`.
 
 The `ignored CLI journeys` job of the same workflow runs on every pull request, in
-an Arch Linux container with the pinned `gnome-keyring` 50.0-1 package (the
-exact daemon [Secret Service custody](local-secret-service.md) qualifies):
+an Arch Linux container with the pinned `gnome-keyring` 50.0-1 package (one of the
+two daemon builds [Secret Service custody](local-secret-service.md) qualifies; the
+job `custody on GNOME Keyring 51.1` runs the custody fixtures against the other):
 
 ```sh
 cargo run --locked --bin connectors-build -- ignored --required --only-prerequisite provider,cli,custody

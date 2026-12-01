@@ -203,3 +203,55 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
+
+  custody-keyring-51:
+    name: custody on GNOME Keyring 51.1
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: /target
+    container:
+      image: archlinux:base@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899
+      options: --privileged
+    steps:
+      - name: Install system packages
+        timeout-minutes: 15
+        run: |
+          pacman -Syu --noconfirm base-devel git curl jq rustup cmake pkgconf openssl \
+            dbus gcr gcr-4 dconf glib2 libcap-ng libgcrypt systemd-libs p11-kit
+          command -v /usr/bin/dbus-daemon
+      - name: Fetch the qualified GNOME Keyring 51.1-1 daemon
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="gnome-keyring-1%3A51.1-1-x86_64.pkg.tar.zst"
+          curl -fsSLo gnome-keyring.pkg.tar.zst "https://archive.archlinux.org/packages/g/gnome-keyring/$archive"
+          echo "8e6dc27e40ebadae6569098dff9fffcad4ca9f67c211951f80a17c01485b4de4  gnome-keyring.pkg.tar.zst" | sha256sum -c -
+          install -d -m 0755 /opt/gnome-keyring-51
+          bsdtar -xOf gnome-keyring.pkg.tar.zst usr/bin/gnome-keyring-daemon > /opt/gnome-keyring-51/gnome-keyring-daemon
+          chmod 0755 /opt/gnome-keyring-51/gnome-keyring-daemon
+          echo "29cb44793218cbda04694fc11d6cdd8bac6cc69f2347be03e5c356c5455f9c00  /opt/gnome-keyring-51/gnome-keyring-daemon" | sha256sum -c -
+          /opt/gnome-keyring-51/gnome-keyring-daemon --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup default "$(rustup show active-toolchain | head -n 1 | cut -d' ' -f1)"
+          rustc --version
+      - name: Back the fixture directory with ext4
+        run: |
+          truncate -s 1G /custody.img
+          mkfs.ext4 -q /custody.img
+          install -d -m 700 /custody
+          mount -o loop /custody.img /custody
+          chmod 700 /custody
+          kind="$(stat -f -c %t /custody)"
+          test "$kind" = ef53 || { echo "/custody is filesystem type 0x$kind, not ext4"; exit 1; }
+      - name: Run the Secret Service custody fixtures against 51.1
+        env:
+          TMPDIR: /custody
+          CONNECTORS_TEST_GNOME_KEYRING_DAEMON: /opt/gnome-keyring-51/gnome-keyring-daemon
+        run: cargo test --locked -p connectors-custody --lib -- --include-ignored

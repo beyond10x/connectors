@@ -15,9 +15,15 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-// Arch Linux gnome-keyring 1:50.0-1; source and installed artifact receipts are
-// recorded in docs/local-secret-service.md. This pin is intentionally narrow.
-const DAEMON_SHA256: &str = "b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b";
+// The qualified daemon builds, by the SHA-256 of the installed binary; source and
+// installed artifact receipts are recorded in docs/local-secret-service.md. Each
+// build is admitted by its own digest: this pin is intentionally narrow.
+const DAEMON_SHA256: [&str; 2] = [
+    // Arch Linux gnome-keyring 1:50.0-1.
+    "b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b",
+    // Arch Linux gnome-keyring 1:51.1-1.
+    "29cb44793218cbda04694fc11d6cdd8bac6cc69f2347be03e5c356c5455f9c00",
+];
 const COLLECTIONS: &str = "/org/freedesktop/secrets/collection/";
 const HEADER: &[u8; 20] = b"GnomeKeyring\n\r\0\n\0\0\0\0";
 
@@ -93,7 +99,7 @@ impl Persistence {
             }
             digest.update(&buffer[..read]);
         }
-        if hex::encode(digest.finalize()) != DAEMON_SHA256 {
+        if !DAEMON_SHA256.contains(&hex::encode(digest.finalize()).as_str()) {
             return Err(Failure::Unavailable);
         }
         let mut environment = Zeroizing::new(Vec::new());

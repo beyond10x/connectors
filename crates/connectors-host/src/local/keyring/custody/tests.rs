@@ -50,7 +50,7 @@ fn private_custody_identities_are_non_nil() {
 }
 
 #[test]
-#[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+#[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
 fn disposable_secret_service_restart_and_failures() {
     let mut fixture = Fixture::new();
     let own_scope = scope();
@@ -203,7 +203,7 @@ fn disposable_secret_service_restart_and_failures() {
 // addresses the login collection by object path, so pointing `default` at another
 // collection neither blocks qualification nor custody, and custody never moves it.
 #[test]
-#[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+#[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
 fn custody_neither_reads_nor_changes_the_default_alias() {
     let fixture = Fixture::new();
     let connection = zbus::blocking::connection::Builder::address(
@@ -235,7 +235,7 @@ fn custody_neither_reads_nor_changes_the_default_alias() {
 }
 
 #[test]
-#[ignore = "requires qualified GNOME Keyring 50.0, dbus-daemon and task-owned TMPDIR"]
+#[ignore = "requires a qualified GNOME Keyring, dbus-daemon and task-owned TMPDIR"]
 fn disposable_changed_keyring_format_is_refused_before_transfer() {
     let fixture = Fixture::new();
     let own_scope = scope();

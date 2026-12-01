@@ -22,11 +22,18 @@ when this binding is unusable, which still answers `custody_unavailable`.
 
 ## Selected implementation
 
-The initial binding accepts the Arch Linux `gnome-keyring 1:50.0-1` daemon with
-SHA-256 `b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b`.
-Its upstream source is GNOME Keyring 50.0, commit
-`2ff8b070763ae025b90916a7b98643865819b451`. Different implementations or daemon
-binaries require their own qualification; a version string is insufficient.
+The binding accepts two daemon builds, each by the SHA-256 of its installed binary:
+
+| Build | Daemon SHA-256 | Upstream source | Package |
+|---|---|---|---|
+| Arch Linux `gnome-keyring 1:50.0-1` | `b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b` | GNOME Keyring 50.0, commit `2ff8b070763ae025b90916a7b98643865819b451` | `gnome-keyring-1:50.0-1-x86_64.pkg.tar.zst`, SHA-256 `96c5f9dfd143103781ba78be1ee28e3a756e454adeb8a1a097ac34f7f5faed08` |
+| Arch Linux `gnome-keyring 1:51.1-1` | `29cb44793218cbda04694fc11d6cdd8bac6cc69f2347be03e5c356c5455f9c00` | GNOME Keyring 51.1, commit `59efa448c41173d4f8a94bc3df705e692a88905c` (tag `51.1`) | `gnome-keyring-1:51.1-1-x86_64.pkg.tar.zst` from Arch `extra`, SHA-256 `8e6dc27e40ebadae6569098dff9fffcad4ca9f67c211951f80a17c01485b4de4`; its detached signature verified on 2026-12-01 against the Arch Linux packager keyring |
+
+Both packages are in the Arch Linux package archive (`archive.archlinux.org/packages/g/gnome-keyring/`).
+51.1 was admitted on 2026-12-01 after the custody fixture suite passed against it
+(`custody on GNOME Keyring 51.1` in [`rust-gate.yml`](../.github/workflows/rust-gate.yml));
+the `ignored CLI journeys` job still runs the 50.0 build. Different implementations or
+daemon binaries require their own qualification; a version string is insufficient.
 The initial filesystem admission is the local ext family (`EXT4_SUPER_MAGIC`),
 tested on ext4. In-memory and other unqualified filesystem types are refused even
 if their fsync call succeeds. This is a deliberately narrow initial binding.

@@ -136,8 +136,13 @@ const TOKEN: &str = "CONNECTORS_K8S_TOKEN";
 const KUBECONFIG: &str = "CONNECTORS_K8S_KUBECONFIG";
 const KUBECTL: &str = "/usr/bin/kubectl";
 const SECCOMP: &str = "Linux x86_64 seccomp USER_NOTIF";
-// Same qualified artifact as the custody implementation; a test below detects pin drift.
-const GNOME_SHA256: &str = "b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b";
+// Same qualified artifacts as the custody implementation; a test below detects pin drift.
+const GNOME_SHA256: [&str; 2] = [
+    "b9a71f6b4c4bfaf1759a99036b7b3ab6cf98b2b479c0c2a24f02f5f2ca53958b",
+    "29cb44793218cbda04694fc11d6cdd8bac6cc69f2347be03e5c356c5455f9c00",
+];
+/// The daemon the private Secret Service fixture starts in place of the installed one.
+const GNOME_DAEMON: &str = "CONNECTORS_TEST_GNOME_KEYRING_DAEMON";
 
 /// Each entry names an exact package, target and test. New tests, even in an
 /// existing module, are unknown until someone reviews their authority and needs.
@@ -946,9 +951,14 @@ fn prerequisites(environment: &BTreeMap<&str, OsString>) -> BTreeMap<&'static st
     if !seccomp_notification_abi_available() {
         missing.insert(SECCOMP, "settlement fixtures require Linux x86_64, the user_notif kernel action and notification ABI sizes 80/24/64; runtime policy must also permit listener installation and owned-process fd inspection".into());
     }
+    let daemon = environment
+        .get(GNOME_DAEMON)
+        .cloned()
+        .or_else(|| std::env::var_os(GNOME_DAEMON))
+        .unwrap_or_else(|| "/usr/bin/gnome-keyring-daemon".into());
     let custody = executable(Path::new("/usr/bin/dbus-daemon"))
-        && std::fs::read("/usr/bin/gnome-keyring-daemon")
-            .is_ok_and(|bytes| crate::hash(&bytes) == GNOME_SHA256);
+        && std::fs::read(&daemon)
+            .is_ok_and(|bytes| GNOME_SHA256.contains(&crate::hash(&bytes).as_str()));
     if !custody {
         missing.insert(CUSTODY, "requires dbus-daemon and the exact qualified GNOME Keyring artifact (see docs/local-secret-service.md)".into());
     }
@@ -1794,8 +1804,10 @@ mod local {{
     #[test]
     fn ignored_inventory_accounted() {
         assert!(
-            include_str!("../../connectors-custody/src/secret_service/gnome.rs")
-                .contains(GNOME_SHA256),
+            GNOME_SHA256.iter().all(|digest| {
+                include_str!("../../connectors-custody/src/secret_service/gnome.rs")
+                    .contains(digest)
+            }),
             "custody qualification changed; review runner prerequisites"
         );
         let report = run_fixture(false, false, false, options());
